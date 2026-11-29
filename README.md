@@ -27,3 +27,4 @@ Reports (coverage, Semgrep, gitleaks, Trivy) are in each build's artifacts under
 Commit hygiene test 1.
 Commit hygiene test 2.
 Commit hygiene test 3.
+PR gate test.   
