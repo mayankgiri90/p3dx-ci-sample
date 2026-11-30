@@ -334,7 +334,32 @@ pipeline {
             }
           }
           if (failed) {
-            sh "${k} get pods -o wide || true"
+            // Save why the deploy failed before the rollback deletes the bad pods: pod state, probe failures,
+            // the crashed container's last log lines and the events. Archived by post { always } with the other reports.
+            sh """
+              {
+                echo "Deploy failure report: ${env.JOB_NAME} #${env.BUILD_NUMBER}"
+                echo "image:   ${image}"
+                echo "failed:  ${failed.join(' ')} (not Ready within ${DEPLOY_TIMEOUT})"
+                echo; echo "===== Pods"
+                ${k} get pods -o wide
+                for d in ${deployments.join(' ')}; do
+                  echo; echo "===== Rollout history: \$d"
+                  ${k} rollout history deployment/\$d
+                done
+                for p in \$(${k} get pods -o name); do
+                  echo; echo "===== Describe \$p (containers, probes, events)"
+                  ${k} describe \$p | sed -n '/^Containers:/,\$p'
+                  echo; echo "===== Logs \$p: previous run (the crash), last 50 lines"
+                  ${k} logs \$p --all-containers --previous --tail=50 2>&1 || true
+                  echo; echo "===== Logs \$p: current run, last 50 lines"
+                  ${k} logs \$p --all-containers --tail=50 2>&1 || true
+                done
+                echo; echo "===== Namespace events (newest last)"
+                ${k} get events --sort-by=.lastTimestamp | tail -40
+              } > reports/deploy-failure.txt 2>&1 || true
+              cat reports/deploy-failure.txt
+            """
             for (d in deployments) {
               def now = sh(script: "${k} get deployment/${d} -o jsonpath='{.metadata.annotations.deployment\\.kubernetes\\.io/revision}'", returnStdout: true).trim()
               if (now != before[d]) {
