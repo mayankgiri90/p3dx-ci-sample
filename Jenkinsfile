@@ -26,7 +26,7 @@
 //
 // Jenkins credentials expected:
 //   datakaveri-ghcr      username/password — push to ghcr.io (password = PAT with write:packages)
-//   sonarqube            SonarQube server configured in Jenkins (Manage Jenkins > System), only if SONAR_ENABLED
+//   sonarqube-token      secret text — SonarQube analysis token, used by server "sonarqube" (Manage Jenkins > System)
 
 // "origin/main" / "refs/heads/main" / "main" -> "main"
 def branchName() {
@@ -66,10 +66,11 @@ pipeline {
     PRECOMMIT_IMAGE = 'python:3.12-bookworm'   // needs git (pre-commit); -slim has none
     SEMGREP_IMAGE   = 'semgrep/semgrep:1.140.0'
     GITLEAKS_IMAGE  = 'zricethezav/gitleaks:v8.28.0'
+    SONAR_SCANNER_IMAGE = 'sonarsource/sonar-scanner-cli:12.4.0.4321_8.4.0'
 
     // Gates and switches
     COVERAGE_MIN    = '80'      // % total statement coverage, blocking
-    SONAR_ENABLED   = 'false'   // 'true' once a SonarQube server is configured in Jenkins
+    SONAR_ENABLED   = 'true'    // in-cluster SonarQube https://p3dx-dev.iudx.io/sonarqube (dx-azure-deployment cicd/sonarqube)
     DOCKER_BUILDKIT = '1'
   }
 
@@ -181,12 +182,29 @@ pipeline {
       }
     }
 
-    // 5. SonarQube quality gate (optional until a server is configured).
+    // 5. SonarQube: analysis (bugs, code smells, duplication, security hotspots, with the coverage from Unit tests),
+    // then the quality gate ("Sonar way": rated on new code). A failed gate stops the build.
+    // withSonarQubeEnv sets SONAR_HOST_URL + SONAR_AUTH_TOKEN; the scanner runs from a pinned image.
     stage('Code quality (SonarQube)') {
       when { expression { return env.SONAR_ENABLED == 'true' } }
       steps {
         withSonarQubeEnv('sonarqube') {
-          sh "sonar-scanner -Dsonar.projectVersion=${env.GIT_HASH}"
+          script {
+            docker.image(env.SONAR_SCANNER_IMAGE).inside("--entrypoint= -e HOME=${env.WORKSPACE}/.home -e SONAR_USER_HOME=${env.WORKSPACE}/.cache/sonar") {
+              sh '''
+                git config --global --add safe.directory "$PWD"
+                sonar-scanner \
+                  -Dsonar.token="$SONAR_AUTH_TOKEN" \
+                  -Dsonar.projectKey="$SERVICE" \
+                  -Dsonar.projectVersion="$GIT_HASH" \
+                  -Dsonar.sources=. \
+                  -Dsonar.exclusions='**/*_test.go,.cache/**,.home/**,reports/**,ctx/**' \
+                  -Dsonar.tests=. \
+                  -Dsonar.test.inclusions='**/*_test.go' \
+                  -Dsonar.go.coverage.reportPaths=reports/coverage.out
+              '''
+            }
+          }
         }
         timeout(time: 10, unit: 'MINUTES') {
           waitForQualityGate abortPipeline: true
