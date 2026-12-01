@@ -23,7 +23,6 @@ func NewRouter(info Info) http.Handler {
 	r := chi.NewRouter()
 	r.Get("/healthz", health)
 	r.Get("/version", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusOK, info)
 	})
 	r.Get("/greet", greet)
@@ -31,13 +30,11 @@ func NewRouter(info Info) http.Handler {
 }
 
 func health(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 // greet answers "hello, <name>"; name is required, trimmed and at most MaxNameLength characters.
 func greet(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
 	name, err := ValidateName(r.URL.Query().Get("name"))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -69,6 +66,7 @@ const (
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
